@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>ee的坐标拾取器</title>
+    <style>
+        @import url("https://fontsapi.zeoseven.com/310/main/result.css");
+
+        :root {
+            --bg-color: #fafafa;
+            --panel-bg: #ffffff;
+            --text-main: #222222;
+            --text-sub: #999999;
+            --border-color: #eeeeee;
+            --accent-color: #000000;
+            --font-stack: "NanoFullSong", "Times New Roman", serif;
+        }
+
+        /* 核心修复：使用 dvh 解决移动端地址栏遮挡问题 */
+        body {
+            font-family: var(--font-stack);
+            margin: 0;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            height: 100vh; 
+            height: 100dvh; /* 适配移动端动态高度 */
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ====================
+           1. 上半部分：预览区 
+           ==================== */
+        .preview-pane {
+            position: relative;
+            background-color: #f4f4f4;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            touch-action: none; /* 防止拖拽时页面滚动 */
+            
+            /* 手机端布局权重 */
+            flex: 55; /* 占 55% 高度 */
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        #imgContainer {
+            position: relative;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.05);
+            /* 关键：让容器能响应点击 */
+            pointer-events: auto; 
+        }
+
+        #targetImg {
+            display: block;
+            max-width: 90vw;
+            max-height: 50vh; /* 限制图片高度，留出空间给控制板 */
+            pointer-events: none;
+            user-select: none;
+        }
+
+        /* 空状态下的大按钮 */
+        .empty-trigger {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            z-index: 5;
+            background: #f8f8f8;
+        }
+        
+        .empty-trigger span {
+            font-size: 1.2rem;
+            color: #666;
+            margin-top: 10px;
+        }
+
+        .plus-icon {
+            font-size: 40px;
+            color: #ccc;
+        }
+
+        /* 标记点/框 */
+        .marker-point {
+            position: absolute;
+            width: 16px;
+            height: 16px;
+            background: #ff3b30;
+            border: 2px solid #fff;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+            pointer-events: none;
+            display: none;
+            z-index: 20;
+        }
+
+        .marker-area {
+            position: absolute;
+            border: 1px solid var(--accent-color);
+            background-color: rgba(0,0,0,0.1);
+            display: none;
+            pointer-events: none;
+            z-index: 20;
+        }
+
+        /* ====================
+           2. 下半部分：控制区 
+           ==================== */
+        .control-pane {
+            background-color: var(--panel-bg);
+            flex: 45; /* 占 45% 高度 */
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            box-sizing: border-box;
+            overflow-y: auto; /* 内容多了可以滚 */
+            gap: 15px;
+            z-index: 10;
+        }
+
+        /* 标题栏 */
+        .header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            border-bottom: 2px solid #000;
+            padding-bottom: 8px;
+            margin-bottom: 5px;
+            flex-shrink: 0; /* 防止标题被压扁 */
+        }
+
+        h1 {
+            font-size: 1.2rem;
+            margin: 0;
+            font-weight: normal;
+        }
+
+        .size-info {
+            font-size: 0.8rem;
+            color: var(--text-sub);
+            font-family: monospace;
+        }
+
+        /* 按钮组 */
+        .action-row {
+            display: flex;
+            gap: 10px;
+            flex-shrink: 0;
+        }
+
+        /* 上传按钮 - 修复为实心黑，显眼 */
+        .btn-upload-wrap {
+            position: relative;
+            flex: 1;
+        }
+        
+        .btn-black-solid {
+            background: #000;
+            color: #fff;
+            border: none;
+            width: 100%;
+            padding: 12px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            cursor: pointer;
+            text-align: center;
+        }
+
+        input[type=file] {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        /* 模式切换 */
+        .mode-switch {
+            flex: 1;
+            display: flex;
+        }
+        
+        .mode-btn {
+            flex: 1;
+            background: #fff;
+            border: 1px solid #ccc;
+            color: #999;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .mode-btn.active {
+            background: #000;
+            color: #fff;
+            border-color: #000;
+        }
+
+        /* 数据区 */
+        .data-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            font-size: 0.85rem;
+            color: #666;
+        }
+        
+        .data-item span {
+            color: #000;
+            font-family: monospace;
+            font-weight: bold;
+        }
+
+        /* 文本域 */
+        textarea {
+            width: 100%;
+            flex: 1; /* 自动填满剩余空间 */
+            min-height: 60px;
+            border: 1px solid #eee;
+            background: #fafafa;
+            padding: 10px;
+            font-family: monospace;
+            resize: none;
+            margin-top: 5px;
+            box-sizing: border-box;
+            font-size: 0.8rem;
+        }
+
+        .copy-btn {
+            background: transparent;
+            border: 1px solid #000;
+            color: #000;
+            padding: 8px;
+            cursor: pointer;
+            font-family: inherit;
+            margin-top: 5px;
+            flex-shrink: 0;
+        }
+        .copy-btn:active { background: #eee; }
+
+        .hidden { display: none !important; }
+
+        /* PC端适配优化 */
+        @media (min-width: 769px) {
+            body { flex-direction: row; }
+            .preview-pane { flex: 1; height: 100%; border-bottom: none; border-right: 1px solid #eee; }
+            .control-pane { width: 350px; flex: none; height: 100%; }
+            #targetImg { max-height: 80vh; max-width: 90%; }
+        }
+
+    </style>
+</head>
+<body>
+
+    <!-- 1. 预览区 -->
+    <div class="preview-pane">
+        <!-- 空状态点击触发上传 -->
+        <div class="empty-trigger" id="emptyTrigger">
+            <div class="plus-icon">+</div>
+            <span>Tap to Upload Image</span>
+            <!-- 这里的 input 覆盖整个灰色区域 -->
+            <input type="file" id="fileInputOverlay" accept="image/*">
+        </div>
+
+        <div id="imgContainer">
+            <img id="targetImg" src="" alt="">
+            <div id="pointMarker" class="marker-point"></div>
+            <div id="areaMarker" class="marker-area"></div>
+        </div>
+    </div>
+
+    <!-- 2. 控制区 -->
+    <div class="control-pane">
+        
+        <!-- 头部：标题+尺寸 -->
+        <div class="header-row">
+            <h1>坐标拾取</h1>
+            <span class="size-info" id="imgDimensions">Size: - x -</span>
+        </div>
+
+        <!-- 按钮行：上传 + 模式 -->
+        <div class="action-row">
+            <!-- 显眼的黑色上传按钮 -->
+            <div class="btn-upload-wrap">
+                <button class="btn-black-solid">📂 Replace Img</button>
+                <input type="file" id="fileInputBtn" accept="image/*">
+            </div>
+            
+            <div class="mode-switch">
+                <button class="mode-btn active" onclick="setMode('point')">● 点</button>
+                <button class="mode-btn" onclick="setMode('area')">⬜ 面</button>
+            </div>
+        </div>
+
+        <!-- 数据展示 -->
+        <div id="dataBox" style="opacity: 0.5; pointer-events: none;">
+            <div id="info-point" class="data-grid">
+                <div class="data-item">Top: <span id="pt-top">-</span></div>
+                <div class="data-item">Left: <span id="pt-left">-</span></div>
+            </div>
+
+            <div id="info-area" class="data-grid hidden">
+                <div class="data-item">Top: <span id="ar-top">-</span></div>
+                <div class="data-item">Left: <span id="ar-left">-</span></div>
+                <div class="data-item">W: <span id="ar-width">-</span></div>
+                <div class="data-item">H: <span id="ar-height">-</span></div>
+            </div>
+
+            <!-- AI 提示词 -->
+            <textarea id="aiPrompt" readonly placeholder="Result will appear here..."></textarea>
+            <button class="copy-btn" style="width:100%" onclick="copyCode()">Copy Prompt</button>
+        </div>
+
+    </div>
+
+<script>
+    let mode = 'point'; 
+    let isDragging = false;
+    let startX = 0, startY = 0;
+
+    // Elements
+    const emptyTrigger = document.getElementById('emptyTrigger');
+    const targetImg = document.getElementById('targetImg');
+    const imgContainer = document.getElementById('imgContainer');
+    const imgDimensions = document.getElementById('imgDimensions');
+    const dataBox = document.getElementById('dataBox');
+    
+    // Inputs
+    const fileInputOverlay = document.getElementById('fileInputOverlay');
+    const fileInputBtn = document.getElementById('fileInputBtn');
+
+    // Markers
+    const pointMarker = document.getElementById('pointMarker');
+    const areaMarker = document.getElementById('areaMarker');
+    const aiPrompt = document.getElementById('aiPrompt');
+
+    const els = {
+        ptTop: document.getElementById('pt-top'),
+        ptLeft: document.getElementById('pt-left'),
+        arTop: document.getElementById('ar-top'),
+        arLeft: document.getElementById('ar-left'),
+        arWidth: document.getElementById('ar-width'),
+        arHeight: document.getElementById('ar-height'),
+    };
+
+    // 统一处理图片上传
+    function handleImageUpload(e) {
+        const file = e.target.files[0];
+        if(!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+            targetImg.src = evt.target.result;
+            targetImg.onload = function() {
+                // 隐藏空状态，显示图片
+                emptyTrigger.style.display = 'none';
+                dataBox.style.opacity = '1';
+                dataBox.style.pointerEvents = 'auto';
+                
+                // 显示尺寸
+                imgDimensions.innerText = `Size: ${this.naturalWidth}x${this.naturalHeight}`;
+                
+                // 重置
+                pointMarker.style.display = 'none';
+                areaMarker.style.display = 'none';
+                aiPrompt.value = '';
+            }
+        };
+        reader.readAsDataURL(file);
+    }
+
+    fileInputOverlay.addEventListener('change', handleImageUpload);
+    fileInputBtn.addEventListener('change', handleImageUpload);
+
+    // 模式切换
+    window.setMode = (m) => {
+        mode = m;
+        // UI 更新
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        event.target.classList.add('active');
+        
+        document.getElementById('info-point').classList.toggle('hidden', mode !== 'point');
+        document.getElementById('info-area').classList.toggle('hidden', mode !== 'area');
+
+        // 清理旧数据
+        pointMarker.style.display = 'none';
+        areaMarker.style.display = 'none';
+        aiPrompt.value = '';
+    };
+
+    // 获取坐标 (兼容 Touch/Mouse)
+    function getPos(e) {
+        const rect = targetImg.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return {
+            x: clientX - rect.left,
+            y: clientY - rect.top,
+            rect: rect
+        };
+    }
+
+    // ===========================
+    // 交互逻辑
+    // ===========================
+
+    // 开始 (点击或拖拽开始)
+    function onStart(e) {
+        if(!targetImg.src) return;
+        
+        // 只有在面模式，且为了画框，才阻止默认行为(滚动)
+        // 点模式允许滚动，提升体验
+        if(mode === 'area') {
+             // e.preventDefault(); // 暂时注释，使用 touch-action: none CSS控制更好
+        }
+
+        const {x, y, rect} = getPos(e);
+
+        if(mode === 'point') {
+            // 点模式：直接定点
+            if(x>=0 && x<=rect.width && y>=0 && y<=rect.height) {
+                const tp = (y/rect.height*100).toFixed(2);
+                const lp = (x/rect.width*100).toFixed(2);
+                
+                pointMarker.style.display = 'block';
+                pointMarker.style.top = tp + '%';
+                pointMarker.style.left = lp + '%';
+                
+                els.ptTop.innerText = tp + '%';
+                els.ptLeft.innerText = lp + '%';
+                
+                aiPrompt.value = `我在图片(尺寸${imgDimensions.innerText})上选了一个点：\ntop: ${tp}%; left: ${lp}%;\n请写CSS absolute定位。`;
+            }
+        } else {
+            // 面模式：开始拖拽
+            isDragging = true;
+            startX = x;
+            startY = y;
+            areaMarker.style.display = 'block';
+            areaMarker.style.width = '0';
+            areaMarker.style.height = '0';
+            areaMarker.style.left = x + 'px';
+            areaMarker.style.top = y + 'px';
+        }
+    }
+
+    // 移动 (仅面模式有效)
+    function onMove(e) {
+        if(!isDragging || mode !== 'area') return;
+        e.preventDefault(); // 画框时禁止滚动
+
+        const {x, y, rect} = getPos(e);
+        let cx = Math.max(0, Math.min(x, rect.width));
+        let cy = Math.max(0, Math.min(y, rect.height));
+
+        const w = Math.abs(cx - startX);
+        const h = Math.abs(cy - startY);
+        const l = Math.min(cx, startX);
+        const t = Math.min(cy, startY);
+
+        areaMarker.style.width = w + 'px';
+        areaMarker.style.height = h + 'px';
+        areaMarker.style.left = l + 'px';
+        areaMarker.style.top = t + 'px';
+    }
+
+    // 结束 (仅面模式计算)
+    function onEnd(e) {
+        if(!isDragging || mode !== 'area') return;
+        isDragging = false;
+
+        const rect = targetImg.getBoundingClientRect();
+        const w = parseFloat(areaMarker.style.width);
+        const h = parseFloat(areaMarker.style.height);
+        const l = parseFloat(areaMarker.style.left);
+        const t = parseFloat(areaMarker.style.top);
+
+        if(w < 5 || h < 5) return;
+
+        const tp = (t/rect.height*100).toFixed(2);
+        const lp = (l/rect.width*100).toFixed(2);
+        const wp = (w/rect.width*100).toFixed(2);
+        const hp = (h/rect.height*100).toFixed(2);
+
+        els.arTop.innerText = tp + '%';
+        els.arLeft.innerText = lp + '%';
+        els.arWidth.innerText = wp + '%';
+        els.arHeight.innerText = hp + '%';
+
+        aiPrompt.value = `我在图片(尺寸${imgDimensions.innerText})上选了一个区域：\ntop: ${tp}%; left: ${lp}%;\nwidth: ${wp}%; height: ${hp}%;\n请写CSS absolute定位创建透明热区。`;
+    }
+
+    // Event Bindings
+    const zone = document.querySelector('.preview-pane');
+    
+    zone.addEventListener('mousedown', onStart);
+    zone.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onEnd);
+
+    zone.addEventListener('touchstart', onStart, {passive: false});
+    zone.addEventListener('touchmove', onMove, {passive: false});
+    document.addEventListener('touchend', onEnd);
+
+    window.copyCode = () => {
+        aiPrompt.select();
+        document.execCommand('copy');
+        alert('Copied!');
+    }
+
+</script>
+</body>
+</html>
